@@ -1,63 +1,95 @@
-# active-recon (passive + active recon toolkit)
 
-This repository collects a set of reconnaissance helpers useful for bug bounties and pentests. It now includes both passive recon scripts and an opinionated active recon orchestration script.
+# ReconTools: Unified Reconnaissance Toolkit
 
-Contents overview
+This repository provides a modular, amass-style toolkit for bug bounty and pentest reconnaissance. All tools are accessible via a unified CLI or as standalone scripts.
 
-- `recon1.0.py` (previously `Test.py`) — passive recon helper (WHOIS, DNS, crt.sh, Wayback, headers, ASN) that writes timestamped reports to `reports/`.
-- `tools/ctf_scanner.py` — auxiliary scanner that extracts interesting HTML tags/attributes from URLs (static requests mode + optional Selenium dynamic mode).
-- `tools/active_recon_scan.sh` — active recon orchestrator that runs `nmap`, `nikto`, `whatweb`, `gobuster`/`dirb`, `curl` headers, optional TLS checks (`sslscan`/`sslyze`), and saves structured outputs per target.
+## Features
 
-Quick start
+- Passive and active reconnaissance
+- HTML/JS scanning (static and dynamic)
+- Web UI for easy scanning
+- Modular CLI (like amass)
+- Multi-format output (JSON, CSV, HTML)
+- Easy extensibility and plugin support
 
-1. Create a Python virtualenv and install requirements for the Python tools (Selenium optional):
+## Quick Start
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+1. **Setup Python Environment**
+	 ```bash
+	 python -m venv .venv
+	 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+	 pip install -r requirements.txt
+	 ```
 
-2. Passive recon (single target):
+2. **Unified CLI Usage**
+	 Use the main entry point for all tools:
+	 ```bash
+	 python active_recon.py <subcommand> [options]
+	 ```
+	 Subcommands:
+	 - `ctf-scan`   : Run the CTF HTML/JS scanner
+	 - `passive`    : Run passive recon (WHOIS, DNS, etc.)
+	 - `web-ui`     : Launch the web dashboard
+	 - `study`      : Run the study timer tool
 
-```bash
-python recon1.0.py -d example.com
-# or if you still have Test.py: python Test.py -d example.com
-```
+	 Example:
+	 ```bash
+	 python active_recon.py ctf-scan -i urls.txt --concurrency 4
+	 python active_recon.py passive -d example.com
+	 python active_recon.py web-ui
+	 ```
 
-3. Static HTML extraction (ctf scanner):
+3. **Standalone Usage**
+	 Each tool can also be run directly:
+	 ```bash
+	 python recon1.0.py -d example.com
+	 python tools/ctf_scanner.py -i urls.txt --concurrency 4
+	 python tools/web_ui.py
+	 python minscanner.py --help
+	 ```
 
-```bash
-printf "http://example.com\n" > urls.txt
-python3 tools/ctf_scanner.py -i urls.txt --concurrency 4
-```
+4. **Active Recon Orchestration (Bash)**
+	 ```bash
+	 bash tools/active_recon_scan.sh --dry-run --show-commands -t example.com
+	 bash tools/active_recon_scan.sh --aggressive -t example.com -o /tmp/outdir
+	 ```
 
-4. Active recon orchestration (bash):
+## Example Commands
 
-```bash
-# preview commands (safe)
-bash tools/active_recon_scan.sh --dry-run --show-commands -t example.com
+- Passive Recon:
+	```bash
+	python active_recon.py passive -d example.com
+	```
+- CTF HTML/JS Scan:
+	```bash
+	python active_recon.py ctf-scan -i urls.txt --concurrency 4
+	```
+- Web UI:
+	```bash
+	python active_recon.py web-ui
+	```
+- Port Scanner:
+	```bash
+	python minscanner.py -h
+	```
 
-# real run (aggressive mode enables extra nmap scripts and TLS checks)
-bash tools/active_recon_scan.sh --aggressive -t example.com -o /tmp/outdir
-```
+## Output
 
-Key flags for the active orchestrator
+Results are saved in the `khoba_output/` and `reports/` directories. Formats include JSON, CSV, and HTML.
 
-- `-t, --target` : target hostname or file with targets (one per line) (required)
-- `-o, --output` : output directory (default `khoba_active`)
-- `--dry-run` : print commands instead of executing
-- `--show-commands` : print the fully-expanded command lines
-- `--aggressive` : enable extra nmap scripts, TLS checks, and higher gobuster threads
-- `--wordlist` : path to wordlist for directory discovery (default `/usr/share/wordlists/dirb/common.txt`)
-- `--nmap-args` : extra args to append to nmap
-- `--gobuster-args` : extra args to append to gobuster
-- `-c, --concurrency` : max parallel targets when processing a file (default 10)
+## Requirements
 
-Notes
+- Python 3.8+
+- See `requirements.txt` for Python dependencies
+- For active recon: nmap, nikto, gobuster/dirb, whatweb, curl, sslscan/sslyze (install separately)
 
-- External tools (nmap, nikto, gobuster/dirb, whatweb, curl, sslscan/sslyze) must be installed separately. The script checks for their presence and skips missing tools.
-- Use `--dry-run` + `--show-commands` to preview commands before executing against live targets.
+## Extending & Plugins
+
+You can add new modules or subcommands by editing `active_recon.py` and following the argparse subparser pattern.
+
+## License
+
+MIT. See LICENSE file.
 
 Publishing to GitHub
 
