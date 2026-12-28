@@ -1,82 +1,133 @@
-import requests
+#!/usr/bin/env python3
+"""Passive reconnaissance utility (WHOIS, DNS, crt.sh, Wayback Machine, HTTP headers)."""
+from __future__ import annotations
+
+import argparse
 import socket
+import sys
+import requests
 import whois
-import json
-import time
 
-# ========= CONFIG =========
-TARGET = "example.com"
-CRT_SH_URL = f"https://crt.sh/?q=%25.{TARGET}&output=json"
-WAYBACK_URL = f"http://web.archive.org/cdx/search/cdx?url={TARGET}/*&output=json&fl=original&collapse=urlkey"
-# ==========================
+DEFAULT_HEADERS = {"User-Agent": "ReconTools/1.0 (PassiveRecon)"}
 
-def get_whois_info(domain):
+
+def get_whois_info(domain: str) -> None:
     print("\n[+] Getting WHOIS Info...")
     try:
         w = whois.whois(domain)
-        for key in ['domain_name', 'registrar', 'creation_date', 'emails', 'name_servers']:
+        for key in ("domain_name", "registrar", "creation_date", "emails", "name_servers"):
             print(f"{key.capitalize()}: {w.get(key)}")
-    except Exception as e:
-        print("[-] WHOIS Error:", e)
+    except Exception as exc:
+        print("[-] WHOIS Error:", exc)
 
-def get_dns_info(domain):
+
+def get_dns_info(domain: str) -> None:
     print("\n[+] Getting DNS Info...")
     try:
         ip = socket.gethostbyname(domain)
         print(f"A Record (IP): {ip}")
-    except Exception as e:
-        print("[-] DNS Error:", e)
+    except socket.gaierror as exc:
+        print("[-] DNS Error:", exc)
 
-def get_crtsh_subdomains():
+
+def get_crtsh_subdomains(domain: str, timeout: float = 15.0) -> list[str]:
     print("\n[+] Getting Subdomains from crt.sh...")
+    url = f"https://crt.sh/?q=%25.{domain}&output=json"
     try:
-        r = requests.get(CRT_SH_URL)
-        if r.status_code == 200:
-            data = r.json()
-            subdomains = set()
-            for item in data:
-                name = item['name_value']
-                for sub in name.split('\n'):
-                    if TARGET in sub:
-                        subdomains.add(sub.strip())
-            for sub in sorted(subdomains):
-                print(f" - {sub}")
-        else:
-            print("[-] crt.sh error or rate-limited")
-    except Exception as e:
-        print("[-] crt.sh error:", e)
+        resp = requests.get(url, headers=DEFAULT_HEADERS, timeout=timeout)
+        if resp.status_code != 200:
+            print(f"[-] crt.sh error or rate-limited (HTTP {resp.status_code})")
+            return []
+        data = resp.json()
+        subdomains = set()
+        for item in data:
+            name = item.get("name_value", "")
+            for sub in name.split("\n"):
+                cleaned = sub.strip()
+                if cleaned and domain in cleaned:
+                    subdomains.add(cleaned)
+        sorted_subs = sorted(subdomains)
+        for sub in sorted_subs:
+            print(f" - {sub}")
+        return sorted_subs
+    except Exception as exc:
+        print("[-] crt.sh error:", exc)
+        return []
 
-def get_wayback_urls():
+
+def get_wayback_urls(domain: str, timeout: float = 15.0, limit: int = 20) -> list[str]:
     print("\n[+] Getting URLs from Wayback Machine...")
+    url = (
+        f"https://web.archive.org/cdx/search/cdx?"
+        f"url={domain}/*&output=json&fl=original&collapse=urlkey"
+    )
     try:
-        r = requests.get(WAYBACK_URL)
-        if r.status_code == 200:
-            data = r.json()
-            urls = set([entry[0] for entry in data[1:]])  # Skip header
-            for url in sorted(urls)[:20]:  # Show only first 20
-                print(f" - {url}")
-        else:
-            print("[-] Wayback request failed")
-    except Exception as e:
-        print("[-] Wayback Error:", e)
+        resp = requests.get(url, headers=DEFAULT_HEADERS, timeout=timeout)
+        if resp.status_code != 200:
+            print(f"[-] Wayback request failed (HTTP {resp.status_code})")
+            return []
+        data = resp.json()
+        urls = sorted({entry[0] for entry in data[1:] if entry})[:limit]
+        for entry in urls:
+            print(f" - {entry}")
+        return urls
+    except Exception as exc:
+        print("[-] Wayback Error:", exc)
+        return []
 
-def get_http_headers(domain):
+
+def get_http_headers(domain: str, timeout: float = 10.0) -> None:
     print("\n[+] Getting HTTP Headers...")
-    try:
-        r = requests.get(f"http://{domain}", timeout=5)
-        for k, v in r.headers.items():
-            print(f"{k}: {v}")
-    except Exception as e:
-        print("[-] Header fetch failed:", e)
+    for scheme in ("https", "http"):
+        try:
+            resp = requests.get(f"{scheme}://{domain}", headers=DEFAULT_HEADERS, timeout=timeout)
+            print(f"Target URL: {resp.url} (HTTP {resp.status_code})")
+            for k, v in resp.headers.items():
+                print(f"{k}: {v}")
+            return
+        except requests.RequestException:
+            continue
+    print("[-] Header fetch failed on both HTTPS and HTTP.")
 
-# ========= MAIN =========
-if __name__ == "__main__":
-    print(f"=== Passive Recon on: {TARGET} ===")
-    
-    get_whois_info(TARGET)
-    get_dns_info(TARGET)
-    get_crtsh_subdomains()
-    get_wayback_urls()
-    get_http_headers(TARGET)
-    
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Passive Reconnaissance Tool")
+    parser.add_argument(
+        "target",
+        nargs="?",
+        default="example.com",
+        help="Target domain (default: example.com)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=15.0,
+        help="HTTP request timeout in seconds (default: 15.0)",
+    )
+    parser.add_argument(
+        "--wayback-limit",
+        type=int,
+        default=20,
+        help="Maximum Wayback URLs to display (default: 20)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    target = args.target.strip().lower()
+    if target.startswith(("http://", "https://")):
+        target = target.split("://", 1)[1].split("/", 1)[0]
+
+    print(f"=== Passive Recon on: {target} ===")
+    get_whois_info(target)
+    get_dns_info(target)
+    get_crtsh_subdomains(target, timeout=args.timeout)
+    get_wayback_urls(target, timeout=args.timeout, limit=args.wayback_limit)
+    get_http_headers(target, timeout=min(args.timeout, 10.0))
     print("\n[✓] Recon Complete.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
