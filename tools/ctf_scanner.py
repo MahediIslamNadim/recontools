@@ -17,7 +17,7 @@ import time
 import argparse
 from pathlib import Path
 from datetime import datetime, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import concurrent.futures
 import logging
 
@@ -90,7 +90,10 @@ def reconfigure_paths_and_logging(output_dir: str = None):
 
 def safe_filename(url: str) -> str:
     invalid = r'[:\\/<>|?"*\s]'
-    name = re.sub(invalid, "_", url)
+    name = re.sub(invalid, "_", url or "")
+    name = name.replace("..", "_").strip("._")
+    if not name:
+        return "page"
     if len(name) > 200:
         name = name[:200]
     return name
@@ -433,7 +436,7 @@ def save_outputs(results: List[Dict[str, Any]]):
             writer.writerow(row)
 
 
-def main():
+def main(argv: Optional[List[str]] = None):
     ap = argparse.ArgumentParser(description="CTF scanner (Selenium-based) - extract custom tags/attributes")
     ap.add_argument("-i", "--input", required=True, help="input file with one URL per line")
     ap.add_argument("--concurrency", type=int, default=CONCURRENCY, help="number of concurrent workers")
@@ -445,7 +448,7 @@ def main():
     ap.add_argument("--fetch-external-js", action="store_true", help="fetch external JS files to detect custom elements")
     ap.add_argument("--screenshot", action="store_true", help="save screenshots (selenium mode only)")
     ap.add_argument("--force-selenium", action="store_true", help="try to force selenium even if driver check fails")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     # wire CLI flags into globals and reconfigure paths/logging
     global EXTERNAL_JS_FETCH, SCREENSHOT_ENABLED, FORCE_SELENIUM, CHROMEDRIVER_PATH, BROWSER_BINARY
@@ -500,4 +503,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
