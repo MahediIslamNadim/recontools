@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Gamify Your Learning: Ultimate AI-Enhanced Study & Productivity Tracker
 # Terminal-first, offline-friendly gamified study tracker
-# Location: ~/.study_gamify/data.json (created automatically)
+# Location: ${STUDY_GAMIFY_DIR:-~/.study_gamify}/data.json (created automatically)
 
 set -euo pipefail
 
-ROOT_DIR="$HOME/.study_gamify"
+ROOT_DIR="${STUDY_GAMIFY_DIR:-$HOME/.study_gamify}"
 DATA_FILE="$ROOT_DIR/data.json"
 LOCK_FILE="$ROOT_DIR/active_session.json"
 
@@ -21,7 +21,14 @@ JSON
 run_python() {
   # pass through to an embedded Python handler
   python3 - "$DATA_FILE" "$LOCK_FILE" "$@" <<'PY'
-import sys, json, os, random, datetime, time
+import datetime
+import json
+import math
+import os
+import random
+import sys
+import tempfile
+import time
 
 # Optional curses import (for big live timer)
 try:
@@ -34,41 +41,145 @@ LOCK_FILE = sys.argv[2]
 cmd = sys.argv[3] if len(sys.argv) > 3 else 'help'
 args = sys.argv[4:]
 
-def load():
-    with open(DATA_FILE,'r',encoding='utf-8') as f:
-        return json.load(f)
+LEVELS = [
+    ('Legendary', 3000),
+    ('Diamond', 1500),
+    ('Gold', 700),
+    ('Silver', 300),
+    ('Bronze', 100),
+    ('Beginner', 0),
+]
 
-def save(d):
-    with open(DATA_FILE,'w',encoding='utf-8') as f:
-        json.dump(d,f,indent=2,ensure_ascii=False)
+BADGES = [
+    (100, 'First Blood'),
+    (500, 'Master Coder'),
+    (1000, 'Scholar'),
+    (5000, 'Legend'),
+]
+
+
+def utc_now_ts():
+    return time.time()
+
+
+def utc_iso(ts):
+    return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).isoformat()
+
+
+def parse_iso_utc(raw):
+    dt = datetime.datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def atomic_write_json(path, payload):
+    directory = os.path.dirname(os.path.abspath(path)) or '.'
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix='.study_tmp_', suffix='.json', dir=directory)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def load():
+    try:
+        with open(DATA_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError('data root must be a JSON object')
+        return data
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f'Error reading data file ({DATA_FILE}): {exc}', file=sys.stderr)
+        sys.exit(1)
+
+
+def save(data):
+    atomic_write_json(DATA_FILE, data)
+
+
+def load_lock():
+    try:
+        with open(LOCK_FILE, 'r', encoding='utf-8') as f:
+            lock = json.load(f)
+        start = float(lock['start'])
+        if not math.isfinite(start) or start <= 0:
+            raise ValueError('invalid start timestamp')
+        return start
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        print(f'Error reading active session lock ({LOCK_FILE}): {exc}', file=sys.stderr)
+        sys.exit(1)
+
+
+def save_lock(start_ts):
+    atomic_write_json(LOCK_FILE, {'start': start_ts})
+
 
 def secs_to_hm(s):
-    m = int(s//60)
-    return f"{m}m {int(s%60)}s"
+    clamped = max(0, int(s))
+    m = clamped // 60
+    return f"{m}m {clamped % 60}s"
+
+
+def get_level(total_xp):
+    return next((name for name, thr in LEVELS if total_xp >= thr), 'Beginner')
+
+
+def record_session(start, end):
+    duration = max(0.0, end - start)
+    data = load()
+    xp_per_min = float(data.get('config', {}).get('xp_per_min', 1))
+    if not math.isfinite(xp_per_min) or xp_per_min <= 0:
+        xp_per_min = 1.0
+    minutes = max(1, int(duration // 60))
+    xp = int(minutes * xp_per_min)
+    session = {
+        'start': utc_iso(start),
+        'end': utc_iso(end),
+        'duration_seconds': int(duration),
+        'minutes': minutes,
+        'xp': xp,
+    }
+    data.setdefault('sessions', []).append(session)
+    save(data)
+    if os.path.exists(LOCK_FILE):
+        os.remove(LOCK_FILE)
+    print(f"Session stopped — {minutes} minutes, +{xp} XP")
+
 
 # big-digit font for curses display
 BIG_DIGITS = {
-"0": [" ███ ","█   █","█   █","█   █"," ███ "],
-"1": ["  █  "," ██  ","  █  ","  █  "," ███ "],
-"2": [" ███ ","█   █","   █ ","  █  ","█████"],
-"3": [" ███ ","█   █","  ██ ","█   █"," ███ "],
-"4": ["   █ ","  ██ "," █ █ ","█████","   █ "],
-"5": ["█████","█    ","████ ","    █","████ "],
-"6": [" ███ ","█    ","████ ","█   █"," ███ "],
-"7": ["█████","    █","   █ ","  █  ","  █  "],
-"8": [" ███ ","█   █"," ███ ","█   █"," ███ "],
-"9": [" ███ ","█   █"," ████","    █"," ███ "],
-":": ["     ","  ░  ","     ","  ░  ","     "]
+    "0": [" ███ ", "█   █", "█   █", "█   █", " ███ "],
+    "1": ["  █  ", " ██  ", "  █  ", "  █  ", " ███ "],
+    "2": [" ███ ", "█   █", "   █ ", "  █  ", "█████"],
+    "3": [" ███ ", "█   █", "  ██ ", "█   █", " ███ "],
+    "4": ["   █ ", "  ██ ", " █ █ ", "█████", "   █ "],
+    "5": ["█████", "█    ", "████ ", "    █", "████ "],
+    "6": [" ███ ", "█    ", "████ ", "█   █", " ███ "],
+    "7": ["█████", "    █", "   █ ", "  █  ", "  █  "],
+    "8": [" ███ ", "█   █", " ███ ", "█   █", " ███ "],
+    "9": [" ███ ", "█   █", " ████", "    █", " ███ "],
+    ":": ["     ", "  ░  ", "     ", "  ░  ", "     "],
 }
 
+
 def format_big(mmss):
-    # mm:ss -> assemble rows
-    rows = [""]*5
+    rows = [""] * 5
     for ch in mmss:
-        font = BIG_DIGITS.get(ch, ["     "]*5)
+        font = BIG_DIGITS.get(ch, ["     "] * 5)
         for i in range(5):
             rows[i] += font[i] + "  "
     return "\n".join(rows)
+
 
 if cmd == 'help':
     print('Gamified Study Tracker - Commands:')
@@ -90,16 +201,14 @@ if cmd == 'start':
     if os.path.exists(LOCK_FILE):
         print('A session is already running. Use stop to finish it.')
         sys.exit(1)
-    start_ts = datetime.datetime.utcnow().timestamp()
-    with open(LOCK_FILE,'w',encoding='utf-8') as f:
-        json.dump({'start': start_ts}, f)
+    save_lock(utc_now_ts())
     print('Session started. Good focus!')
     sys.exit(0)
 
 if cmd == 'status':
     if os.path.exists(LOCK_FILE):
-        d = json.load(open(LOCK_FILE))
-        elapsed = datetime.datetime.utcnow().timestamp() - d['start']
+        start = load_lock()
+        elapsed = max(0.0, utc_now_ts() - start)
         print(f"Active session: {secs_to_hm(elapsed)}")
     else:
         print('No active session.')
@@ -109,66 +218,61 @@ if cmd == 'stop':
     if not os.path.exists(LOCK_FILE):
         print('No active session to stop.')
         sys.exit(1)
-    lock = json.load(open(LOCK_FILE))
-    start = lock['start']
-    end = datetime.datetime.utcnow().timestamp()
-    duration = end - start
-    data = load()
-    xp_per_min = float(data.get('config',{}).get('xp_per_min',1))
-    minutes = max(1, int(duration//60))
-    xp = int(minutes * xp_per_min)
-    session = {
-        'start': datetime.datetime.utcfromtimestamp(start).isoformat(),
-        'end': datetime.datetime.utcfromtimestamp(end).isoformat(),
-        'duration_seconds': int(duration),
-        'minutes': minutes,
-        'xp': xp
-    }
-    data.setdefault('sessions',[]).append(session)
-    save(data)
-    os.remove(LOCK_FILE)
-    print(f"Session stopped — {minutes} minutes, +{xp} XP")
+    start = load_lock()
+    record_session(start, utc_now_ts())
     sys.exit(0)
 
 if cmd == 'config':
-    if len(args) >= 2 and args[0] == 'set':
+    if len(args) >= 3 and args[0] == 'set':
         key = args[1]
-        val = args[2] if len(args) > 2 else ''
-        data = load()
+        val = args[2]
+        if key != 'xp_per_min':
+            print(f'Unknown config key: {key}', file=sys.stderr)
+            sys.exit(2)
         try:
-            if key == 'xp_per_min':
-                data.setdefault('config',{})['xp_per_min'] = float(val)
-                save(data)
-                print('Config updated.')
-                sys.exit(0)
-        except Exception as e:
-            print('Invalid value:',e)
+            parsed = float(val)
+        except ValueError as exc:
+            print(f'Invalid value: {exc}', file=sys.stderr)
             sys.exit(1)
+        if not math.isfinite(parsed) or parsed <= 0:
+            print('Invalid value: xp_per_min must be a positive finite number.', file=sys.stderr)
+            sys.exit(1)
+        data = load()
+        data.setdefault('config', {})['xp_per_min'] = parsed
+        save(data)
+        print('Config updated.')
+        sys.exit(0)
     print('Usage: config set xp_per_min 1.0')
-    sys.exit(0)
+    sys.exit(2)
 
 if cmd == 'stats':
     period = args[0] if args else 'all'
+    if period not in ('all', 'week', 'month'):
+        print(f'Invalid period: {period}. Expected one of: all, week, month.', file=sys.stderr)
+        sys.exit(2)
     data = load()
-    now = datetime.datetime.utcnow()
-    sessions = data.get('sessions',[])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    sessions = data.get('sessions', [])
+
     def in_period(s):
         if period == 'all':
             return True
-        st = datetime.datetime.fromisoformat(s['start'])
+        try:
+            st = parse_iso_utc(s['start'])
+        except (KeyError, TypeError, ValueError):
+            return False
+        delta = now - st
         if period == 'week':
-            return (now - st).days < 7
+            return delta.total_seconds() < 7 * 86400
         if period == 'month':
-            return (now - st).days < 31
+            return delta.total_seconds() < 31 * 86400
         return True
+
     sel = [s for s in sessions if in_period(s)]
-    total_minutes = sum(s.get('minutes',0) for s in sel)
-    total_xp = sum(s.get('xp',0) for s in sel)
+    total_minutes = sum(s.get('minutes', 0) for s in sel)
+    total_xp = sum(s.get('xp', 0) for s in sel)
     print(f"Period: {period}\nSessions: {len(sel)}\nMinutes: {total_minutes}\nXP: {total_xp}")
-    # Level system
-    levels = [('Legendary',3000),('Diamond',1500),('Gold',700),('Silver',300),('Bronze',100),('Beginner',0)]
-    lvl = next((name for name,thr in levels if total_xp>=thr), 'Beginner')
-    print(f"Level: {lvl}")
+    print(f"Level: {get_level(total_xp)}")
     sys.exit(0)
 
 if cmd == 'ai':
@@ -177,12 +281,12 @@ if cmd == 'ai':
         'Write one small coding challenge and implement it in 30 minutes.',
         'Summarize what you learned in 5 bullet points after the session.',
         'Switch topics: if stuck, practice a different project for 20 minutes.',
-        'Create a micro-goal: "Write 20 lines of code" and finish it.'
+        'Create a micro-goal: "Write 20 lines of code" and finish it.',
     ]
     challenges = [
         'Implement a CLI tool that counts word frequency in files.',
         'Build a small REST API with Flask that returns current time.',
-        'Write a regex that validates email addresses and test it.'
+        'Write a regex that validates email addresses and test it.',
     ]
     print('AI Tip: ' + random.choice(tips))
     print('Challenge: ' + random.choice(challenges))
@@ -190,13 +294,13 @@ if cmd == 'ai':
 
 if cmd == 'achievements':
     data = load()
-    total_xp = sum(s.get('xp',0) for s in data.get('sessions',[]))
-    badges = [(100,'First Blood'),(500,'Master Coder'),(1000,'Scholar'),(5000,'Legend')]
-    unlocked = [name for thr,name in badges if total_xp>=thr]
+    total_xp = sum(s.get('xp', 0) for s in data.get('sessions', []))
+    unlocked = [name for thr, name in BADGES if total_xp >= thr]
     print('Unlocked Achievements:')
     for u in unlocked:
-        print(' -',u)
-    if not unlocked: print(' (none yet)')
+        print(' -', u)
+    if not unlocked:
+        print(' (none yet)')
     sys.exit(0)
 
 if cmd == 'export':
@@ -204,63 +308,42 @@ if cmd == 'export':
     sys.exit(0)
 
 if cmd == 'live':
-    # live [start]
     start_new = len(args) > 0 and args[0] == 'start'
-    # ensure session exists
     if start_new and os.path.exists(LOCK_FILE):
         print('Session already running; showing live view.')
     if start_new and not os.path.exists(LOCK_FILE):
-        start_ts = datetime.datetime.utcnow().timestamp()
-        with open(LOCK_FILE,'w',encoding='utf-8') as f:
-            json.dump({'start': start_ts}, f)
+        save_lock(utc_now_ts())
     if not os.path.exists(LOCK_FILE):
         print('No active session. Use live start or start to begin one.')
         sys.exit(1)
-    lock = json.load(open(LOCK_FILE))
-    start = lock['start']
+    start = load_lock()
 
-    def stop_and_record(duration):
-        data = load()
-        xp_per_min = float(data.get('config',{}).get('xp_per_min',1))
-        minutes = max(1, int(duration//60))
-        xp = int(minutes * xp_per_min)
-        session = {
-            'start': datetime.datetime.utcfromtimestamp(start).isoformat(),
-            'end': datetime.datetime.utcfromtimestamp(start+duration).isoformat(),
-            'duration_seconds': int(duration),
-            'minutes': minutes,
-            'xp': xp
-        }
-        data.setdefault('sessions',[]).append(session)
-        save(data)
-        if os.path.exists(LOCK_FILE):
-            os.remove(LOCK_FILE)
-        print(f"Session stopped — {minutes} minutes, +{xp} XP")
-
-    def run_curses(start):
+    def run_curses(start_ts):
         def _draw(stdscr):
             curses.curs_set(0)
             stdscr.nodelay(True)
             while True:
-                now = datetime.datetime.utcnow().timestamp()
-                elapsed = int(now - start)
-                mm = elapsed//60
-                ss = elapsed%60
+                elapsed = max(0, int(utc_now_ts() - start_ts))
+                mm = elapsed // 60
+                ss = elapsed % 60
                 mmss = f"{mm:02d}:{ss:02d}"
                 stdscr.erase()
                 rows = format_big(mmss)
                 for i, row in enumerate(rows.split('\n')):
                     try:
-                        stdscr.addstr(i+1,2,row)
+                        stdscr.addstr(i + 1, 2, row)
                     except Exception:
                         pass
-                stdscr.addstr(8,2,"Press 's' to stop & record, 'q' to quit live view.")
+                try:
+                    stdscr.addstr(8, 2, "Press 's' to stop & record, 'q' to quit live view.")
+                except Exception:
+                    pass
                 stdscr.refresh()
                 ch = stdscr.getch()
                 if ch == ord('q'):
                     break
                 if ch == ord('s'):
-                    stop_and_record(elapsed)
+                    record_session(start_ts, utc_now_ts())
                     break
                 time.sleep(0.5)
         curses.wrapper(_draw)
@@ -269,50 +352,42 @@ if cmd == 'live':
         try:
             run_curses(start)
             sys.exit(0)
-        except Exception as e:
-            print('Curses live view failed:',e)
-    # fallback simple live print loop
+        except Exception as exc:
+            print('Curses live view failed:', exc)
     try:
         while True:
-            now = datetime.datetime.utcnow().timestamp()
-            elapsed = int(now - start)
-            mmss = f"{elapsed//60:02d}:{elapsed%60:02d}"
+            elapsed = max(0, int(utc_now_ts() - start))
+            mmss = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
             print('\rLive: ' + mmss, end='', flush=True)
             time.sleep(1)
     except KeyboardInterrupt:
         print('\nLive view ended.')
     sys.exit(0)
 
-# --- VIEW: show live updating compact dashboard (terminal-friendly)
 if cmd == 'view':
     if not os.path.exists(LOCK_FILE):
         print('No active session. Use start or live start to begin one.')
         sys.exit(1)
-    lock = json.load(open(LOCK_FILE))
-    start = lock['start']
+    start = load_lock()
 
     def compute_totals(elapsed):
         data = load()
-        xp_per_min = float(data.get('config',{}).get('xp_per_min',1))
-        minutes = max(1, int(elapsed//60))
+        xp_per_min = float(data.get('config', {}).get('xp_per_min', 1))
+        if not math.isfinite(xp_per_min) or xp_per_min <= 0:
+            xp_per_min = 1.0
+        minutes = max(1, int(elapsed // 60))
         current_xp = int(minutes * xp_per_min)
-        total_xp = sum(s.get('xp',0) for s in data.get('sessions',[])) + current_xp
+        total_xp = sum(s.get('xp', 0) for s in data.get('sessions', [])) + current_xp
         return minutes, current_xp, total_xp
 
-    def get_level(total_xp):
-        levels = [('Legendary',3000),('Diamond',1500),('Gold',700),('Silver',300),('Bronze',100),('Beginner',0)]
-        return next((name for name,thr in levels if total_xp>=thr), 'Beginner')
-
-    def ansi_dashboard(start):
+    def ansi_dashboard(start_ts):
         try:
             while True:
-                now = datetime.datetime.utcnow().timestamp()
-                elapsed = int(now - start)
-                mm = elapsed//60
-                ss = elapsed%60
+                elapsed = max(0, int(utc_now_ts() - start_ts))
+                mm = elapsed // 60
+                ss = elapsed % 60
                 minutes, cur_xp, total_xp = compute_totals(elapsed)
                 level = get_level(total_xp)
-                # clear screen
                 print('\033[2J\033[H', end='')
                 print('=== Study Live View ===')
                 print(f'Elapsed: {mm:02d}:{ss:02d}  ({secs_to_hm(elapsed)})')
@@ -323,27 +398,26 @@ if cmd == 'view':
         except KeyboardInterrupt:
             print('\nExiting view.')
 
-    def curses_dashboard(start):
+    def curses_dashboard(start_ts):
         def _draw(stdscr):
             curses.curs_set(0)
             stdscr.nodelay(True)
             while True:
-                now = datetime.datetime.utcnow().timestamp()
-                elapsed = int(now - start)
-                mm = elapsed//60
-                ss = elapsed%60
+                elapsed = max(0, int(utc_now_ts() - start_ts))
+                mm = elapsed // 60
+                ss = elapsed % 60
                 minutes, cur_xp, total_xp = compute_totals(elapsed)
                 level = get_level(total_xp)
                 stdscr.erase()
                 header = ' Study Live View '
                 try:
-                    stdscr.addstr(1,2,header, curses.A_REVERSE)
+                    stdscr.addstr(1, 2, header, curses.A_REVERSE)
+                    stdscr.addstr(3, 4, f'Elapsed: {mm:02d}:{ss:02d} ({secs_to_hm(elapsed)})')
+                    stdscr.addstr(5, 4, f'Current session: {minutes} min  +{cur_xp} XP')
+                    stdscr.addstr(6, 4, f'Total XP (incl current): {total_xp}  Level: {level}')
+                    stdscr.addstr(8, 4, "Press 'q' to quit view. Use stop to end session.")
                 except Exception:
                     pass
-                stdscr.addstr(3,4,f'Elapsed: {mm:02d}:{ss:02d} ({secs_to_hm(elapsed)})')
-                stdscr.addstr(5,4,f'Current session: {minutes} min  +{cur_xp} XP')
-                stdscr.addstr(6,4,f'Total XP (incl current): {total_xp}  Level: {level}')
-                stdscr.addstr(8,4,"Press 'q' to quit view. Use stop to end session.")
                 stdscr.refresh()
                 ch = stdscr.getch()
                 if ch == ord('q'):
@@ -351,7 +425,6 @@ if cmd == 'view':
                 time.sleep(0.5)
         curses.wrapper(_draw)
 
-    # run preferred dashboard
     if curses is not None:
         try:
             curses_dashboard(start)
@@ -361,7 +434,8 @@ if cmd == 'view':
     ansi_dashboard(start)
     sys.exit(0)
 
-print('Unknown command. Use help to see commands.')
+print(f'Unknown command: {cmd}. Use help to see commands.', file=sys.stderr)
+sys.exit(2)
 PY
 }
 
