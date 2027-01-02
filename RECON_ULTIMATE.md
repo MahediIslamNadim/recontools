@@ -1,18 +1,18 @@
-# ReconTools Ultimate (v2.0)
+# ReconTools Ultimate (v2.1)
 
-Zero-dependency, modular reconnaissance & security posture auditing engine built directly into `recontools` using Python 3.8+ standard library only.
+World-class, zero-external-dependency reconnaissance & continuous attack-surface management (ASM) platform built on Python 3.8+ standard library.
 
 > **Responsible Use:** Run `scan` only against assets you own or have explicit written authorization to test.
 
-## Architecture (6 Pillars + ScopeGuard + Executive Reporting)
+## Core Capabilities
 
-1. **ScopeGuard (`recon_ultimate/scope.py`)**: Strict allowlist/denylist, CIDR matching, target deduplication, and default SSRF/private-IP blocking (`127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, etc.).
-2. **DNS & Mail Posture (`recon_ultimate/modules.py`)**: SPF/DMARC/CAA posture checks + dangling CNAME subdomain takeover detection (GitHub Pages, Heroku, S3, Azure, Fastly, Shopify, Ghost, Netlify).
-3. **TLS Inspector**: Certificate expiry countdown, deprecated TLS version checks, and Subject Alternative Name (SAN) host discovery.
-4. **HTTP Security & Cookie Auditor**: HSTS, CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, `Set-Cookie` (`HttpOnly`/`Secure`/`SameSite`), and version banner leakage.
-5. **Web Disclosure Surface**: Offline/live `robots.txt`, XXE-safe `sitemap.xml`, and RFC 9116 `security.txt` auditing.
-6. **JS Bundle & Concurrent Port Recon**: API route & source-map extraction, **automatically redacted** leaked secret detection, and bounded concurrent TCP port/banner probing.
-7. **Risk Scoring & Multi-Format Export (`recon_ultimate/reporter.py`)**: Computes a `0–100` risk score (`A+` to `F`) and exports **JSON**, **Markdown**, and a self-contained **Dark-Mode HTML Executive Dashboard**.
+1. **ScopeGuard (`recon_ultimate/scope.py`)**: Strict allowlist/denylist, CIDR rules, target deduplication, and default SSRF/private-IP protection (`127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`).
+2. **Passive Intel & Subdomain Prioritizer (`recon_ultimate/passive.py`)**: `crt.sh` CT log discovery + Wayback Machine CDX URL harvesting + `P0 / P1 / P2` attack-surface prioritization.
+3. **CORS, Tech-Stack & Parameter Surface Intel (`recon_ultimate/web_intel.py`)**: Misconfigured CORS detection, 15+ framework/CDN/WAF fingerprints, and URL parameter classification (`REDIRECT_SSRF`, `IDOR_OBJECT_REF`, `FILE_PATH`, `DEBUG_AUTH`).
+4. **6-Pillar Posture Engine (`recon_ultimate/modules.py`)**: DNS/SPF/DMARC/CAA + subdomain takeover checks, TLS expiry/SAN inspection, HTTP security headers/cookies, `robots.txt`/XXE-safe `sitemap.xml`/RFC 9116 `security.txt`, JS bundle API + **redacted** secret leak scanner, and concurrent TCP port/banner recon.
+5. **Continuous ASM Diff Engine (`recon_ultimate/diff_engine.py`)**: Compares baseline vs. current JSON scans to track new/resolved findings, IP drift, and risk score delta.
+6. **5 Enterprise Export Formats (`recon_ultimate/reporter.py`)**: **JSON**, **Markdown**, **SARIF 2.1.0** (GitHub Code Scanning native), formula-safe **CSV**, and an **Interactive Dark-Mode HTML Dashboard** with live search and severity filters.
+7. **Zero-Dependency Local Web Console (`recon_ultimate/web_server.py`)**: Bound strictly to `127.0.0.1` for instant browser-based offline bundle auditing.
 
 ## Quickstart
 
@@ -20,15 +20,18 @@ Zero-dependency, modular reconnaissance & security posture auditing engine built
 # 1. Dry-run preview with strict scope enforcement
 python3 ultimate_recon.py scan -t api.example.com --scope example.com --dry-run
 
-# 2. Live authorized recon + JSON/Markdown/HTML reports
-python3 ultimate_recon.py scan -t api.example.com --scope example.com -o reports --format all
+# 2. Full live authorized scan (with passive CT/Wayback) -> JSON, MD, HTML, SARIF, CSV
+python3 ultimate_recon.py scan -t api.example.com --scope example.com --passive -o reports --format all
 
-# 3. Offline bundle audit (zero network traffic)
-python3 ultimate_recon.py audit-offline -b capture.json -o reports --format all
+# 3. Passive-only subdomain discovery & P0/P1/P2 ranking
+python3 ultimate_recon.py passive -d example.com
 
-# 4. Validate a target list against scope rules
-python3 ultimate_recon.py scope-check -i targets.txt --scope "*.example.com" --exclude payments.example.com
+# 4. Continuous ASM baseline diff
+python3 ultimate_recon.py diff --baseline reports/old.json --current reports/new.json -o reports/diff.md
 
-# 5. Run the test suite
+# 5. Launch zero-dependency local Web Console (127.0.0.1:8787)
+python3 ultimate_recon.py ui --port 8787
+
+# 6. Run test suite
 python3 -m unittest discover -s tests -v
 ```
